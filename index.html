@@ -24,6 +24,7 @@ button.del{background:none;color:var(--bad);border-color:var(--bad)}
 .post{border-left:5px solid var(--main)}
 .post p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
 small{display:block;opacity:.75}
+.post.draft{border-style:dashed}
 #msg{color:var(--bad)}
 </style>
 </head>
@@ -35,6 +36,8 @@ small{display:block;opacity:.75}
   <small id="who"></small>
   <textarea id="text" maxlength="5000" readonly placeholder="Type කිරීමට මෙහි Click කරන්න"></textarea>
   <button id="send">Submit</button>
+  <button id="commit" class="alt" hidden>Save</button>
+  <small id="pending"></small>
   <div id="msg" role="alert"></div>
 </section>
 
@@ -104,11 +107,52 @@ let me = null, isAdmin = false, editing = null;
 const say = t => $('msg').textContent = t || '';
 const db = () => isAdmin ? admin : user;
 
+let rows = [], drafts = [];
+const STORE = 'mapmins_drafts';
+
+function keep(){
+  try { localStorage.setItem(STORE, JSON.stringify({author, drafts, text: $('text').value})); }
+  catch (e) { say('මෙම browser එකේ තාවකාලිකව තබාගත නොහැක. පිටුවෙන් ඉවත් වීමට පෙර Save කරන්න.'); }
+}
+
+function render(){
+  const all = [...drafts.map(draftCard), ...rows.map(card)];
+  $('list').replaceChildren(...all);
+  if (!all.length) $('list').textContent = 'තවම සටහන් නැත. පළමු සටහන ඉහළින් Type කරන්න.';
+  $('commit').hidden = !drafts.length;
+  $('pending').textContent = drafts.length ? `Save නොකළ සටහන් ${drafts.length}ක් ඇත. Save කරන තුරු ඒවා ස්ථිරව ගබඩා නොවේ.` : '';
+}
+
+function draftCard(d, i){
+  const box = el('article', '', 'post draft');
+  box.append(el('p', d.body), el('small', `${d.name} (${d.title}) · තවම save කර නැත`));
+  const add = (label, cls, fn) => { const b = el('button', label, cls); b.onclick = fn; box.append(b); };
+  add('Edit', 'alt', () => { editing = d; $('editText').value = d.body; openBox('editBox'); });
+  add('Delete', 'del', () => {
+    if (!confirm('මෙම සටහන Delete කරන්නද?')) return;
+    drafts.splice(i, 1);
+    if (!drafts.length) reset();
+    keep(); render();
+  });
+  return box;
+}
+
+function reset(){
+  author = null;
+  $('text').value = $('who').textContent = '';
+  $('text').readOnly = true;
+}
+
+function start(person){
+  start(person);
+  keep();
+}
+
 async function load(){
-  const {data, error} = await db().from('mapmins_posts').select('*').order('created_at', {ascending:false});
+  const {data, error} = await db().from('mapmins_posts').select('*').order('created_at', {ascending:false}).order('id', {ascending:false});
   if (error) return say('දත්ත ලබාගත නොහැක: ' + error.message);
-  $('list').replaceChildren(...data.map(card));
-  if (!data.length) $('list').textContent = 'තවම සටහන් නැත. පළමු සටහන ඉහළින් Type කරන්න.';
+  rows = data;
+  render();
 }
 
 function el(tag, text, cls){
@@ -144,6 +188,11 @@ async function remove(id){
 $('save').onclick = async () => {
   const body = $('editText').value.trim();
   if (!body) return;
+  if (typeof editing === 'object') {
+    editing.body = body;
+    keep(); render();
+    return closeBox('editBox');
+  }
   const {data, error} = await db().from('mapmins_posts').update({body}).eq('id', editing).select();
   if (error || !data.length) return alert(error ? error.message : 'Edit කිරීමට අවසර නැත.');
   closeBox('editBox');
@@ -157,6 +206,7 @@ $('whoForm').onsubmit = async e => {
   e.preventDefault();
   const person = {name: $('name').value.trim(), title: $('title').value.trim()};
   if (!person.name || !person.title) return;
+  if (!await signIn()) return closeBox('whoBox');
   const {error} = await user.from('mapmins_people').insert(person);
   closeBox('whoBox');
   if (error) return say('නම save නොවීය: ' + error.message);
@@ -167,20 +217,40 @@ $('whoForm').onsubmit = async e => {
   $('text').focus();
 };
 
-$('send').onclick = async () => {
+$('send').onclick = () => {
   if (!author) return ask();
   const body = $('text').value.trim();
   if (!body) return say('කරුණාකර යමක් Type කරන්න.');
-  $('send').disabled = true;
-  const {error} = await user.from('mapmins_posts').insert({...author, body});
-  $('send').disabled = false;
-  if (error) return say('Submit නොවීය: ' + error.message);
   say();
-  author = null;
-  $('text').value = $('who').textContent = '';
-  $('text').readOnly = true;
-  load();
+  $('text').value = '';
+  drafts.unshift({...author, body});
+  keep(); render();
+  $('text').focus();
 };
+
+$('commit').onclick = async () => {
+  if ($('text').value.trim()) return say('Type කර ඇති දේ පළමුව Submit කරන්න (නැතිනම් මකන්න).');
+  if (!confirm('සියලු සටහන් ඇතුළත් කර අවසන්ද? Save කරන්නද?')) return;
+  $('commit').disabled = true;
+  if (await signIn()) {
+    const {error} = await user.from('mapmins_posts').insert([...drafts].reverse());
+    if (error) say('Save නොවීය: ' + error.message);
+    else { say(); drafts = []; reset(); keep(); await load(); }
+  }
+  $('commit').disabled = false;
+};
+
+$('text').oninput = keep;
+window.addEventListener('beforeunload', e => {
+  if (drafts.length || $('text').value.trim()) { e.preventDefault(); e.returnValue = ''; }
+});
+
+try {
+  const s = JSON.parse(localStorage.getItem(STORE)) || {};
+  drafts = s.drafts || [];
+  if (s.author) { start(s.author); $('text').value = s.text || ''; }
+} catch (e) {}
+render();
 
 async function setAdmin(){
   const {data:{session}} = await admin.auth.getSession();
@@ -200,14 +270,19 @@ $('login').onsubmit = async e => {
 };
 $('logout').onclick = async () => { await admin.auth.signOut({scope:'local'}); await setAdmin(); load(); };
 
-(async () => {
+async function signIn(){
   let {data:{session}} = await user.auth.getSession();
   if (!session) {
     const res = await user.auth.signInAnonymously();
-    if (res.error) return say('සම්බන්ධ විය නොහැක: ' + res.error.message);
+    if (res.error) { say('Login විය නොහැක. Supabase හි Anonymous sign-ins සක්‍රීය කරන්න. (' + res.error.message + ')'); return false; }
     session = res.data.session;
   }
   me = session.user.id;
+  return true;
+}
+
+(async () => {
+  if (!await signIn()) return;
   await setAdmin();
   load();
   user.channel('mapmins_posts').on('postgres_changes', {event:'*', schema:'public', table:'mapmins_posts'}, load).subscribe();
