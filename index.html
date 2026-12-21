@@ -11,14 +11,16 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 'Noto Sans Sinhala',sans-serif}
 main{max-width:720px;margin:auto;padding:16px}
-section,dialog,.post{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+section,.box,.post{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
 h1,h2{margin:0 0 8px;font-size:1.2rem}
 input,textarea{width:100%;padding:10px;margin-bottom:8px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px}
 textarea{min-height:120px;resize:vertical}
 button{font:inherit;padding:6px 16px;margin-right:8px;border:1px solid var(--main);border-radius:6px;background:var(--main);color:var(--on);cursor:pointer}
 button.alt{background:none;color:var(--main)}
 button.del{background:none;color:var(--bad);border-color:var(--bad)}
-dialog{width:min(420px,92vw)}
+.overlay{position:fixed;inset:0;z-index:10;display:flex;padding:16px;overflow:auto;background:rgba(0,0,0,.6)}
+.overlay[hidden]{display:none}
+.box{width:100%;max-width:420px;margin:auto}
 .post{border-left:5px solid var(--main)}
 .post p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
 small{display:block;opacity:.75}
@@ -27,6 +29,7 @@ small{display:block;opacity:.75}
 </head>
 <body>
 <main>
+<p id="nojs" style="color:var(--bad)">පිටුව සම්පූර්ණයෙන් ක්‍රියා නොකරයි. මෙය Chrome හෝ Safari browser එකේ open කරන්න.</p>
 <section>
   <h1>ඔබේ සටහන</h1>
   <small id="who"></small>
@@ -51,35 +54,53 @@ small{display:block;opacity:.75}
 </section>
 </main>
 
-<dialog id="whoBox">
-  <form id="whoForm">
+<div id="whoBox" class="overlay" hidden>
+  <form id="whoForm" class="box">
     <h2>ඔබේ නම හා තනතුර ඇතුළත් කරන්න</h2>
     <input id="name" placeholder="නම" maxlength="100" required>
     <input id="title" placeholder="තනතුර" maxlength="100" required>
     <button>OK</button>
     <button type="button" class="alt" id="cancel">අවලංගු කරන්න</button>
   </form>
-</dialog>
+</div>
 
-<dialog id="editBox">
+<div id="editBox" class="overlay" hidden>
+<div class="box">
   <h2>සංස්කරණය</h2>
   <textarea id="editText" maxlength="5000"></textarea>
   <button id="save">Save</button>
   <button class="alt" id="close">අවලංගු කරන්න</button>
-</dialog>
+</div>
+</div>
 
+<script>
+// Supabase load නොවුණත් popup එක විවෘත වන පරිදි මෙය මුලින් ක්‍රියා කරයි
+var $ = function(id){ return document.getElementById(id); };
+var author = null;
+var openBox = function(id){ $(id).hidden = false; };
+var closeBox = function(id){ $(id).hidden = true; };
+var ask = function(){ if (!author) { $('whoForm').reset(); openBox('whoBox'); } };
+$('text').onclick = ask;
+$('send').onclick = ask;
+$('cancel').onclick = function(){ closeBox('whoBox'); };
+$('whoForm').onsubmit = function(e){
+  e.preventDefault();
+  closeBox('whoBox');
+  $('msg').textContent = 'Server එකට සම්බන්ධ විය නොහැක. Internet සබඳතාව පරීක්ෂා කර පිටුව Refresh කරන්න.';
+};
+</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 // ===== ඔබේ Supabase විස්තර මෙහි දාන්න =====
 const URL_ = 'https://cfozezblcpyfyzsdjvph.supabase.co';
 const KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNmb3plemJsY3B5Znl6c2RqdnBoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NTE4NDgsImV4cCI6MjEwNzUyNzg0OH0.SMEcfEw9uuXq9VrsRFzl9pyZub40auLjHWdTJ1iGwdE';
 
-const $ = id => document.getElementById(id);
+$('nojs').hidden = !!window.supabase;
 const user = supabase.createClient(URL_, KEY, {auth:{storageKey:'mapmins_user'}});
 // Admin session එක වෙනම තබයි
 const admin = supabase.createClient(URL_, KEY, {auth:{storageKey:'mapmins_admin'}});
 
-let me = null, isAdmin = false, author = null, editing = null;
+let me = null, isAdmin = false, editing = null;
 const say = t => $('msg').textContent = t || '';
 const db = () => isAdmin ? admin : user;
 
@@ -103,7 +124,7 @@ function card(p){
     el('small', `${p.name} (${p.title}) · ${new Date(p.created_at).toLocaleString('si-LK')}`));
   const add = (label, cls, fn) => { const b = el('button', label, cls); b.onclick = fn; box.append(b); };
   if (isAdmin || p.owner_id === me) {
-    add('Edit', 'alt', () => { editing = p.id; $('editText').value = p.body; $('editBox').showModal(); });
+    add('Edit', 'alt', () => { editing = p.id; $('editText').value = p.body; openBox('editBox'); });
     add('Delete', 'del', () => remove(p.id));
   }
   if (isAdmin) add('Copy', 'alt', async e => {
@@ -125,22 +146,19 @@ $('save').onclick = async () => {
   if (!body) return;
   const {data, error} = await db().from('mapmins_posts').update({body}).eq('id', editing).select();
   if (error || !data.length) return alert(error ? error.message : 'Edit කිරීමට අවසර නැත.');
-  $('editBox').close();
+  closeBox('editBox');
   load();
 };
-$('close').onclick = () => $('editBox').close();
+$('close').onclick = () => closeBox('editBox');
 
-const ask = () => { if (!author) { $('whoForm').reset(); $('whoBox').showModal(); } };
-$('text').onclick = ask;
 $('text').onkeydown = e => { if (e.key === 'Enter' && !author) { e.preventDefault(); ask(); } };
-$('cancel').onclick = () => $('whoBox').close();
 
 $('whoForm').onsubmit = async e => {
   e.preventDefault();
   const person = {name: $('name').value.trim(), title: $('title').value.trim()};
   if (!person.name || !person.title) return;
   const {error} = await user.from('mapmins_people').insert(person);
-  $('whoBox').close();
+  closeBox('whoBox');
   if (error) return say('නම save නොවීය: ' + error.message);
   say();
   author = person;
