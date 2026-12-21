@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>සටහන් පුවරුව</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef2f1;--card:#fff;--ink:#14302e;--line:#b9cbc8;--main:#0f6b62;--on:#fff;--bad:#a8323e}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1c1b;--card:#172a28;--ink:#e4f0ee;--line:#35524e;--main:#5cc4b6;--on:#08201d;--bad:#ff8d97}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 'Noto Sans Sinhala',sans-serif}
+main{max-width:720px;margin:auto;padding:16px}
+section,dialog,.post{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+h1,h2{margin:0 0 8px;font-size:1.2rem}
+input,textarea{width:100%;padding:10px;margin-bottom:8px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+textarea{min-height:120px;resize:vertical}
+button{font:inherit;padding:6px 16px;margin-right:8px;border:1px solid var(--main);border-radius:6px;background:var(--main);color:var(--on);cursor:pointer}
+button.alt{background:none;color:var(--main)}
+button.del{background:none;color:var(--bad);border-color:var(--bad)}
+dialog{width:min(420px,92vw)}
+.post{border-left:5px solid var(--main)}
+.post p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
+small{display:block;opacity:.75}
+#msg{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<section>
+  <h1>ඔබේ සටහන</h1>
+  <small id="who"></small>
+  <textarea id="text" maxlength="5000" readonly placeholder="Type කිරීමට මෙහි Click කරන්න"></textarea>
+  <button id="send">Submit</button>
+  <div id="msg" role="alert"></div>
+</section>
+
+<section>
+  <h2>ඇතුළත් කළ සටහන්</h2>
+  <div id="list">Load වෙමින්…</div>
+</section>
+
+<section>
+  <h2>Admin පිවිසුම</h2>
+  <form id="login">
+    <input id="email" type="email" placeholder="Email" required>
+    <input id="pass" type="password" placeholder="Password" required>
+    <button>පිවිසෙන්න</button>
+  </form>
+  <button id="logout" class="alt" hidden>Admin ඉවත් වන්න</button>
+</section>
+</main>
+
+<dialog id="whoBox">
+  <form id="whoForm">
+    <h2>ඔබේ නම හා තනතුර ඇතුළත් කරන්න</h2>
+    <input id="name" placeholder="නම" maxlength="100" required>
+    <input id="title" placeholder="තනතුර" maxlength="100" required>
+    <button>OK</button>
+    <button type="button" class="alt" id="cancel">අවලංගු කරන්න</button>
+  </form>
+</dialog>
+
+<dialog id="editBox">
+  <h2>සංස්කරණය</h2>
+  <textarea id="editText" maxlength="5000"></textarea>
+  <button id="save">Save</button>
+  <button class="alt" id="close">අවලංගු කරන්න</button>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ===== ඔබේ Supabase විස්තර මෙහි දාන්න =====
+const URL_ = 'https://cfozezblcpyfyzsdjvph.supabase.co';
+const KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNmb3plemJsY3B5Znl6c2RqdnBoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NTE4NDgsImV4cCI6MjEwNzUyNzg0OH0.SMEcfEw9uuXq9VrsRFzl9pyZub40auLjHWdTJ1iGwdE';
+
+const $ = id => document.getElementById(id);
+const user = supabase.createClient(URL_, KEY, {auth:{storageKey:'mapmins_user'}});
+// Admin session එක වෙනම තබයි
+const admin = supabase.createClient(URL_, KEY, {auth:{storageKey:'mapmins_admin'}});
+
+let me = null, isAdmin = false, author = null, editing = null;
+const say = t => $('msg').textContent = t || '';
+const db = () => isAdmin ? admin : user;
+
+async function load(){
+  const {data, error} = await db().from('mapmins_posts').select('*').order('created_at', {ascending:false});
+  if (error) return say('දත්ත ලබාගත නොහැක: ' + error.message);
+  $('list').replaceChildren(...data.map(card));
+  if (!data.length) $('list').textContent = 'තවම සටහන් නැත. පළමු සටහන ඉහළින් Type කරන්න.';
+}
+
+function el(tag, text, cls){
+  const e = document.createElement(tag);
+  e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function card(p){
+  const box = el('article', '', 'post');
+  box.append(el('p', p.body),
+    el('small', `${p.name} (${p.title}) · ${new Date(p.created_at).toLocaleString('si-LK')}`));
+  const add = (label, cls, fn) => { const b = el('button', label, cls); b.onclick = fn; box.append(b); };
+  if (isAdmin || p.owner_id === me) {
+    add('Edit', 'alt', () => { editing = p.id; $('editText').value = p.body; $('editBox').showModal(); });
+    add('Delete', 'del', () => remove(p.id));
+  }
+  if (isAdmin) add('Copy', 'alt', async e => {
+    await navigator.clipboard.writeText(`${p.body}\n— ${p.name} (${p.title})`);
+    e.target.textContent = 'Copied';
+  });
+  return box;
+}
+
+async function remove(id){
+  if (!confirm('මෙම සටහන Delete කරන්නද?')) return;
+  const {data, error} = await db().from('mapmins_posts').delete().eq('id', id).select();
+  say(error ? error.message : data.length ? '' : 'Delete කිරීමට අවසර නැත.');
+  load();
+}
+
+$('save').onclick = async () => {
+  const body = $('editText').value.trim();
+  if (!body) return;
+  const {data, error} = await db().from('mapmins_posts').update({body}).eq('id', editing).select();
+  if (error || !data.length) return alert(error ? error.message : 'Edit කිරීමට අවසර නැත.');
+  $('editBox').close();
+  load();
+};
+$('close').onclick = () => $('editBox').close();
+
+const ask = () => { if (!author) { $('whoForm').reset(); $('whoBox').showModal(); } };
+$('text').onclick = ask;
+$('text').onkeydown = e => { if (e.key === 'Enter' && !author) { e.preventDefault(); ask(); } };
+$('cancel').onclick = () => $('whoBox').close();
+
+$('whoForm').onsubmit = async e => {
+  e.preventDefault();
+  const person = {name: $('name').value.trim(), title: $('title').value.trim()};
+  if (!person.name || !person.title) return;
+  const {error} = await user.from('mapmins_people').insert(person);
+  $('whoBox').close();
+  if (error) return say('නම save නොවීය: ' + error.message);
+  say();
+  author = person;
+  $('who').textContent = `${person.name} (${person.title})`;
+  $('text').readOnly = false;
+  $('text').focus();
+};
+
+$('send').onclick = async () => {
+  if (!author) return ask();
+  const body = $('text').value.trim();
+  if (!body) return say('කරුණාකර යමක් Type කරන්න.');
+  $('send').disabled = true;
+  const {error} = await user.from('mapmins_posts').insert({...author, body});
+  $('send').disabled = false;
+  if (error) return say('Submit නොවීය: ' + error.message);
+  say();
+  author = null;
+  $('text').value = $('who').textContent = '';
+  $('text').readOnly = true;
+  load();
+};
+
+async function setAdmin(){
+  const {data:{session}} = await admin.auth.getSession();
+  isAdmin = !!session && (await admin.rpc('mapmins_is_admin')).data === true;
+  $('login').hidden = isAdmin;
+  $('logout').hidden = !isAdmin;
+}
+
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  const {error} = await admin.auth.signInWithPassword({email: $('email').value, password: $('pass').value});
+  if (error) return alert('පිවිසීම අසාර්ථකයි: ' + error.message);
+  await setAdmin();
+  if (!isAdmin) { await admin.auth.signOut({scope:'local'}); alert('මෙම ගිණුම Admin ගිණුමක් නොවේ.'); }
+  $('login').reset();
+  load();
+};
+$('logout').onclick = async () => { await admin.auth.signOut({scope:'local'}); await setAdmin(); load(); };
+
+(async () => {
+  let {data:{session}} = await user.auth.getSession();
+  if (!session) {
+    const res = await user.auth.signInAnonymously();
+    if (res.error) return say('සම්බන්ධ විය නොහැක: ' + res.error.message);
+    session = res.data.session;
+  }
+  me = session.user.id;
+  await setAdmin();
+  load();
+  user.channel('mapmins_posts').on('postgres_changes', {event:'*', schema:'public', table:'mapmins_posts'}, load).subscribe();
+})();
+</script>
+</body>
+</html>
