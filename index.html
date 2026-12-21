@@ -43,6 +43,7 @@ small{display:block;opacity:.75}
 
 <section>
   <h2>ඇතුළත් කළ සටහන්</h2>
+  <button id="copyAll" class="alt" hidden>සියල්ල Copy කරන්න</button>
   <div id="list">Load වෙමින්…</div>
 </section>
 
@@ -116,6 +117,7 @@ function keep(){
 }
 
 function render(){
+  $('copyAll').hidden = !(isAdmin && rows.length);
   const all = [...drafts.map(draftCard), ...rows.map(card)];
   $('list').replaceChildren(...all);
   if (!all.length) $('list').textContent = 'තවම සටහන් නැත. පළමු සටහන ඉහළින් Type කරන්න.';
@@ -238,6 +240,15 @@ $('commit').onclick = async () => {
     else { say(); drafts = []; reset(); keep(); await load(); }
   }
   $('commit').disabled = false;
+};
+
+$('copyAll').onclick = async () => {
+  const text = rows.map(p => `${p.body}\n— ${p.name} (${p.title}) · ${new Date(p.created_at).toLocaleString('si-LK')}`).join('\n\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    $('copyAll').textContent = `සටහන් ${rows.length}ක් Copy විය`;
+  } catch (e) { alert('Copy කළ නොහැක. පිටුව https link එකකින් විවෘත කරන්න.'); }
+  setTimeout(() => $('copyAll').textContent = 'සියල්ල Copy කරන්න', 2500);
 };
 
 $('text').oninput = keep;
